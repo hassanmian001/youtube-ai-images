@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube AI Video Assistant</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.0/dist/ffmpeg.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .skeleton-loader { background-color: #e5e7eb; border-radius: 0.5rem; animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 50% { opacity: .5; } }
+        #modal { transition: opacity 0.3s ease; }
+        .file-input-label { cursor: pointer; border: 2px dashed #d1d5db; padding: 1rem; text-align: center; border-radius: 0.5rem; transition: background-color 0.2s ease; }
+        .file-input-label:hover { background-color: #f3f4f6; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+
+    <div class="flex flex-col md:flex-row h-screen">
+        <!-- Left Panel: Controls -->
+        <div class="w-full md:w-1/3 lg:w-1/4 p-6 bg-white border-r border-gray-200 overflow-y-auto">
+            <header class="mb-6">
+                <h1 class="text-2xl font-bold text-gray-900">AI Video Assistant</h1>
+                <p class="text-sm text-gray-500">From Script to Video, Instantly.</p>
+            </header>
+
+            <div class="space-y-6">
+                <!-- Configuration -->
+                <div>
+                    <h2 class="text-lg font-semibold text-gray-800 mb-2">1. Configuration</h2>
+                    <div class="space-y-4 p-4 bg-gray-50 rounded-lg border">
+                        <div>
+                            <label for="model-select" class="block text-sm font-medium text-gray-700 mb-1">Image Model</label>
+                            <select id="model-select" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500">
+                                <option value="gemini" selected>Gemini (Free Tier)</option>
+                                <option value="imagen">Imagen 3.0 (BYO Key)</option>
+                                <option value="dalle">DALL-E 3 (BYO Key)</option>
+                                <option value="stablediffusion">Stable Diffusion (BYO Key)</option>
+                            </select>
+                        </div>
+                        <div id="api-key-section" class="hidden">
+                             <div id="imagen-key-field" class="api-key-field hidden"><label for="imagen-api-key" class="block text-sm font-medium text-gray-700 mb-1">Google AI API Key</label><input type="password" id="imagen-api-key" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="Enter Google AI Key"></div>
+                             <div id="dalle-key-field" class="api-key-field hidden"><label for="dalle-api-key" class="block text-sm font-medium text-gray-700 mb-1">OpenAI API Key (for DALL-E)</label><input type="password" id="dalle-api-key" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="Enter OpenAI Key"></div>
+                             <div id="stablediffusion-key-field" class="api-key-field hidden"><label for="stablediffusion-api-key" class="block text-sm font-medium text-gray-700 mb-1">Stability AI API Key</label><input type="password" id="stablediffusion-api-key" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="Enter Stability AI Key"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Image Options -->
+                <div>
+                    <h2 class="text-lg font-semibold text-gray-800 mb-2">2. Image Options</h2>
+                     <div class="space-y-4 p-4 bg-gray-50 rounded-lg border">
+                        <div><label for="image-style" class="block text-sm font-medium text-gray-700 mb-1">Global Style / Theme</label><input type="text" id="image-style" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="e.g., cinematic, 8k, dark fantasy"></div>
+                        <div><label for="character-description" class="block text-sm font-medium text-gray-700 mb-1">🎭 Consistent Character</label><input type="text" id="character-description" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="e.g., A scientist, glasses, blue lab coat"></div>
+                        <div><label for="negative-prompt" class="block text-sm font-medium text-gray-700 mb-1">Negative Prompt</label><input type="text" id="negative-prompt" class="w-full p-2 border border-gray-300 rounded-lg" placeholder="e.g., text, blurry, watermark"></div>
+                        <div><label for="aspect-ratio" class="block text-sm font-medium text-gray-700 mb-1">Aspect Ratio</label><select id="aspect-ratio" class="w-full p-2 border border-gray-300 rounded-lg"><option value="16:9">Landscape (16:9)</option><option value="1:1">Square (1:1)</option><option value="9:16">Portrait (9:16)</option></select></div>
+                    </div>
+                </div>
+
+                <!-- Script Input -->
+                <div>
+                    <h2 class="text-lg font-semibold text-gray-800 mb-2">3. Video Script</h2>
+                    <div class="space-y-2 p-4 bg-gray-50 rounded-lg border">
+                        <textarea id="video-script" rows="8" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500" placeholder="Paste your script here..."></textarea>
+                        <div class="grid grid-cols-2 gap-2">
+                             <button id="analyze-script" class="w-full bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700 transition-colors shadow-sm">1. Gen Prompts</button>
+                             <button id="group-scenes" class="w-full bg-teal-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-teal-700 transition-colors shadow-sm">✨ Group Scenes</button>
+                             <button id="suggest-style" title="Suggest style based on script" class="w-full bg-purple-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-purple-700 transition-colors shadow-sm">2. Suggest Styles</button>
+                             <button id="enhance-all-prompts" class="w-full bg-yellow-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-yellow-600 transition-colors shadow-sm">3. Enhance All</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Thumbnail Generator -->
+                <div>
+                    <h2 class="text-lg font-semibold text-gray-800 mb-2">4. AI Thumbnail Ideas</h2>
+                    <div id="thumbnail-section" class="space-y-2 p-4 bg-gray-50 rounded-lg border">
+                         <button id="generate-thumbnails" class="w-full bg-pink-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-pink-700 transition-colors shadow-sm">Generate Thumbnail Ideas</button>
+                         <div id="thumbnail-ideas-container" class="space-y-3 pt-3"></div>
+                    </div>
+                </div>
+
+                <!-- Video Assembly -->
+                <div>
+                    <h2 class="text-lg font-semibold text-gray-800 mb-2">5. Video Assembly 🎬</h2>
+                    <div id="video-assembly-section" class="space-y-2 p-4 bg-gray-50 rounded-lg border">
+                        <label for="audio-voiceover" class="file-input-label block">
+                            <span class="text-indigo-600 font-semibold">Upload Voiceover Audio</span>
+                            <span id="voiceover-file-name" class="text-sm text-gray-500 mt-1 block">MP3, WAV, etc.</span>
+                        </label>
+                        <input type="file" id="audio-voiceover" class="hidden" accept="audio/*">
+                        <button id="assemble-video" class="w-full bg-red-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-red-700 transition-colors shadow-sm">Assemble Video</button>
+                        <div id="video-progress" class="hidden w-full bg-gray-200 rounded-full h-2.5">
+                            <div id="video-progress-bar" class="bg-blue-600 h-2.5 rounded-full" style="width: 0%"></div>
+                        </div>
+                        <p id="video-progress-text" class="text-sm text-center text-gray-600"></p>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="sticky bottom-0 bg-white py-4">
+                    <div id="action-buttons" class="space-y-2">
+                         <button id="generate-all" class="w-full bg-green-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-green-700 transition-colors shadow-sm hidden">Generate All Images</button>
+                         <button id="download-all" class="w-full bg-blue-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors shadow-sm hidden">Download All (.zip)</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Panel: Gallery -->
+        <main class="w-full md:w-2/3 lg:w-3/4 p-6 bg-gray-100 overflow-y-auto">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">Generated Images</h2>
+            <div id="gallery-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                <p id="gallery-placeholder" class="text-gray-500 col-span-full">Your generated images will appear here. Start by pasting a script!</p>
+            </div>
+        </main>
+    </div>
+    
+    <!-- Modal -->
+    <div id="modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 hidden z-50">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-md text-center">
+            <p id="modal-message" class="text-lg mb-4 whitespace-pre-wrap">This is a message.</p>
+            <button id="modal-close" class="bg-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-indigo-700 transition-colors">Close</button>
+        </div>
+    </div>
+
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- Element Selection ---
+        const { createFFmpeg, fetchFile } = FFmpeg;
+        let ffmpeg;
+        
+        const modelSelect = document.getElementById('model-select');
+        const apiKeySection = document.getElementById('api-key-section');
+        const imageStyleInput = document.getElementById('image-style');
+        const characterDescriptionInput = document.getElementById('character-description');
+        const negativePromptInput = document.getElementById('negative-prompt');
+        const aspectRatioSelect = document.getElementById('aspect-ratio');
+        const videoScriptInput = document.getElementById('video-script');
+        const analyzeScriptBtn = document.getElementById('analyze-script');
+        const groupScenesBtn = document.getElementById('group-scenes');
+        const suggestStyleBtn = document.getElementById('suggest-style');
+        const enhanceAllBtn = document.getElementById('enhance-all-prompts');
+        const generateThumbnailsBtn = document.getElementById('generate-thumbnails');
+        const thumbnailIdeasContainer = document.getElementById('thumbnail-ideas-container');
+        const galleryContainer = document.getElementById('gallery-container');
+        const galleryPlaceholder = document.getElementById('gallery-placeholder');
+        const generateAllBtn = document.getElementById('generate-all');
+        const downloadAllBtn = document.getElementById('download-all');
+        const audioVoiceoverInput = document.getElementById('audio-voiceover');
+        const voiceoverFileNameDisplay = document.getElementById('voiceover-file-name');
+        const assembleVideoBtn = document.getElementById('assemble-video');
+        const videoProgress = document.getElementById('video-progress');
+        const videoProgressBar = document.getElementById('video-progress-bar');
+        const videoProgressText = document.getElementById('video-progress-text');
+        const modal = document.getElementById('modal');
+        const modalMessage = document.getElementById('modal-message');
+        const modalCloseBtn = document.getElementById('modal-close');
+
+        const apiKeys = {
+            imagen: document.getElementById('imagen-api-key'),
+            dalle: document.getElementById('dalle-api-key'),
+            stablediffusion: document.getElementById('stablediffusion-api-key')
+        };
+        
+        // --- Event Listeners ---
+        modelSelect.addEventListener('change', updateVisibleApiKeyField);
+        Object.values(apiKeys).forEach(input => input.addEventListener('change', e => localStorage.setItem(e.target.id, e.target.value)));
+        analyzeScriptBtn.addEventListener('click', analyzeScript);
+        groupScenesBtn.addEventListener('click', groupScenesWithAI);
+        suggestStyleBtn.addEventListener('click', suggestStylesWithAI);
+        enhanceAllBtn.addEventListener('click', enhanceAllPrompts);
+        generateThumbnailsBtn.addEventListener('click', generateThumbnailIdeas);
+        generateAllBtn.addEventListener('click', generateAllImages);
+        downloadAllBtn.addEventListener('click', downloadAllAsZip);
+        modalCloseBtn.addEventListener('click', () => modal.classList.add('hidden'));
+        audioVoiceoverInput.addEventListener('change', () => {
+            if (audioVoiceoverInput.files.length > 0) {
+                voiceoverFileNameDisplay.textContent = audioVoiceoverInput.files[0].name;
+            }
+        });
+        assembleVideoBtn.addEventListener('click', assembleVideo);
+
+
+        // --- Core Functions ---
+        function initialize() {
+            Object.values(apiKeys).forEach(input => input.value = localStorage.getItem(input.id) || '');
+            updateVisibleApiKeyField();
+            ffmpeg = createFFmpeg({ log: true });
+        }
+
+        function updateVisibleApiKeyField() {
+            const selectedModel = modelSelect.value;
+            apiKeySection.classList.toggle('hidden', selectedModel === 'gemini');
+            Object.keys(apiKeys).forEach(key => {
+                document.getElementById(`${key}-key-field`).classList.toggle('hidden', key !== selectedModel);
+            });
+        }
+
+        function analyzeScript() {
+            const script = videoScriptInput.value.trim();
+            if (!script) { showModal('Please paste a script first.'); return; }
+            const prompts = script.match(/[^.!?]+[.!?]+/g) || [script];
+            updateGallery(prompts);
+        }
+        
+        function updateGallery(prompts) {
+            galleryContainer.innerHTML = '';
+            galleryPlaceholder.classList.add('hidden');
+            if (prompts.length > 0) {
+                prompts.forEach((promptText, index) => {
+                    const galleryItem = createGalleryItem(promptText.trim(), index);
+                    galleryContainer.appendChild(galleryItem);
+                });
+                generateAllBtn.classList.remove('hidden');
+                downloadAllBtn.classList.add('hidden');
+            } else {
+                galleryPlaceholder.classList.remove('hidden');
+                generateAllBtn.classList.add('hidden');
+            }
+        }
+
+        async function generateAllImages() {
+            const galleryItems = document.querySelectorAll('.gallery-item');
+            for (const item of galleryItems) {
+                if (!item.dataset.status || item.dataset.status === 'failed') {
+                    const generateBtn = item.querySelector('.generate-single-btn');
+                    if (generateBtn) {
+                        await generateBtn.click();
+                        await new Promise(resolve => setTimeout(resolve, 1000));
+                    }
+                }
+            }
+        }
+
+        function createGalleryItem(promptText, index) {
+            const item = document.createElement('div');
+            item.className = 'gallery-item bg-white rounded-lg shadow-md overflow-hidden flex flex-col';
+            item.dataset.index = index;
+
+            const imageWrapper = document.createElement('div');
+            imageWrapper.className = 'image-wrapper w-full aspect-video bg-gray-200 flex items-center justify-center';
+            imageWrapper.innerHTML = `<div class="skeleton-loader w-full h-full"></div>`;
+            
+            const infoWrapper = document.createElement('div');
+            infoWrapper.className = 'p-3 flex-grow flex flex-col';
+            
+            const promptInput = document.createElement('textarea');
+            promptInput.className = 'prompt-input text-sm text-gray-600 mb-2 flex-grow w-full border border-gray-200 rounded-md p-2';
+            promptInput.rows = 3;
+            promptInput.textContent = promptText;
+
+            const buttonGroup = document.createElement('div');
+            buttonGroup.className = 'flex items-center space-x-2 mt-2';
+
+            const generateBtn = document.createElement('button');
+            generateBtn.textContent = 'Generate';
+            generateBtn.className = 'generate-single-btn w-full bg-indigo-500 text-white text-sm font-semibold py-2 px-3 rounded-md hover:bg-indigo-600 transition-colors';
+            
+            const enhanceBtn = document.createElement('button');
+            enhanceBtn.innerHTML = `✨`;
+            enhanceBtn.title = "Enhance Prompt";
+            enhanceBtn.className = 'enhance-btn flex-shrink-0 bg-yellow-400 text-white text-sm font-semibold p-2 rounded-md hover:bg-yellow-500 transition-colors';
+            
+            const bRollBtn = document.createElement('button');
+            bRollBtn.innerHTML = `💡`;
+            bRollBtn.title = "Suggest B-Roll";
+            bRollBtn.className = 'b-roll-btn flex-shrink-0 bg-cyan-400 text-white text-sm font-semibold p-2 rounded-md hover:bg-cyan-500 transition-colors';
+
+            enhanceBtn.onclick = async () => {
+                const currentPrompt = promptInput.value;
+                enhanceBtn.disabled = true;
+                enhanceBtn.innerHTML = `...`;
+                try {
+                    const enhancedPrompt = await enhancePromptWithAI(currentPrompt);
+                    promptInput.value = enhancedPrompt;
+                } catch (error) { showModal(`Failed to enhance prompt: ${error.message}`); }
+                finally { enhanceBtn.disabled = false; enhanceBtn.innerHTML = `✨`; }
+            };
+
+            bRollBtn.onclick = async () => {
+                const currentPrompt = promptInput.value;
+                bRollBtn.disabled = true;
+                bRollBtn.innerHTML = `...`;
+                try {
+                    const suggestions = await suggestBRollWithAI(currentPrompt);
+                    showModal(`B-Roll Ideas for this scene:\n\n- ${suggestions.join('\n- ')}`);
+                } catch (error) { showModal(`Failed to get B-Roll ideas: ${error.message}`); }
+                finally { bRollBtn.disabled = false; bRollBtn.innerHTML = `💡`; }
+            };
+
+            generateBtn.onclick = async () => {
+                const selectedModel = modelSelect.value;
+                let apiKey = '';
+                if (selectedModel !== 'gemini') {
+                    apiKey = apiKeys[selectedModel].value.trim();
+                    if (!apiKey) { showModal(`Please provide an API key for the selected model.`); return; }
+                }
+                const finalPrompt = `${promptInput.value}, ${imageStyleInput.value.trim()}`.trim();
+                const negativePrompt = negativePromptInput.value.trim();
+                
+                item.dataset.status = 'generating';
+                imageWrapper.innerHTML = `<div class="skeleton-loader w-full h-full flex items-center justify-center"><div class="w-8 h-8 border-4 border-t-indigo-500 border-gray-200 rounded-full animate-spin"></div></div>`;
+                generateBtn.disabled = true;
+                generateBtn.textContent = 'Generating...';
+
+                try {
+                    const imageUrl = await generateImage(finalPrompt, negativePrompt, apiKey, selectedModel);
+                    imageWrapper.innerHTML = `<a href="${imageUrl}" target="_blank"><img src="${imageUrl}" class="w-full h-full object-cover" alt="${promptInput.value}"></a>`;
+                    item.dataset.status = 'completed';
+                    item.dataset.imageUrl = imageUrl;
+                    generateBtn.textContent = 'Success';
+                    generateBtn.className = 'w-full bg-green-500 text-white text-sm font-semibold py-2 px-3 rounded-md';
+                    checkIfAllDone();
+                } catch (error) {
+                    console.error('Image generation failed:', error);
+                    imageWrapper.innerHTML = `<div class="w-full h-full bg-red-100 flex items-center justify-center text-red-600 text-xs p-2 text-center">Failed: ${error.message}</div>`;
+                    item.dataset.status = 'failed';
+                    generateBtn.disabled = false;
+                    generateBtn.textContent = 'Retry';
+                    generateBtn.className = 'w-full bg-red-500 text-white text-sm font-semibold py-2 px-3 rounded-md hover:bg-red-600';
+                }
+            };
+            
+            buttonGroup.appendChild(generateBtn);
+            buttonGroup.appendChild(enhanceBtn);
+            buttonGroup.appendChild(bRollBtn);
+            infoWrapper.appendChild(promptInput);
+            infoWrapper.appendChild(buttonGroup);
+            item.appendChild(imageWrapper);
+            item.appendChild(infoWrapper);
+            return item;
+        }
+        
+        function checkIfAllDone() {
+            const items = document.querySelectorAll('.gallery-item');
+            const completedCount = Array.from(items).filter(item => item.dataset.status === 'completed').length;
+            if (completedCount > 0) {
+                downloadAllBtn.classList.remove('hidden');
+            }
+        }
+
+        async function downloadAllAsZip() {
+            const zip = new JSZip();
+            const completedItems = Array.from(document.querySelectorAll('.gallery-item[data-status="completed"]'));
+            if (completedItems.length === 0) { showModal("No images have been successfully generated to download."); return; }
+            showModal(`Preparing to download ${completedItems.length} images...`);
+            for (const item of completedItems) {
+                const url = item.dataset.imageUrl;
+                const prompt = item.querySelector('.prompt-input').value;
+                const filename = `image_${item.dataset.index}_${prompt.substring(0, 20).replace(/[^a-zA-Z0-9]/g, '_')}.png`;
+                try {
+                    const response = await fetch(url);
+                    const blob = await response.blob();
+                    zip.file(filename, blob);
+                } catch (error) { console.error(`Failed to fetch image ${url}:`, error); }
+            }
+            zip.generateAsync({ type: "blob" }).then(content => {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(content);
+                link.download = "youtube_ai_images.zip";
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            });
+        }
+
+        // --- API Call Functions ---
+
+        async function enhancePromptWithAI(text, theme = '', character = '') {
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            let systemPrompt = `You are an expert prompt engineer for AI image generation. Rewrite the following simple sentence into a highly detailed, descriptive, and cinematic prompt. Focus on visual details, lighting, composition, and atmosphere. Do not change the core subject of the sentence. Respond only with the new prompt and nothing else.`;
+            let themeInstruction = theme ? `The theme is: "${theme}". ` : '';
+            let characterInstruction = character ? `Ensure the following character is included if relevant: "${character}". ` : '';
+            if (theme || character) {
+                systemPrompt = `You are an expert prompt engineer for AI image generation. Your task is to rewrite a simple sentence into a detailed, cinematic prompt. ${themeInstruction}${characterInstruction}Rewrite the following sentence to match these instructions, focusing on visual details, lighting, composition, and atmosphere. Do not change the core subject of the sentence. Respond only with the new prompt.`;
+            }
+            const payload = { "contents": [{ "parts": [{ "text": `${systemPrompt}\n\nSentence: "${text}"` }] }] };
+            const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            if (!response.ok) { 
+                const errorText = await response.text();
+                let errorMessage = "AI prompt enhancement failed.";
+                try {
+                    const errorJson = JSON.parse(errorText);
+                    errorMessage = errorJson.error?.message || "Unknown API error.";
+                } catch (e) {
+                    errorMessage = errorText || `API request failed with status ${response.status}`;
+                }
+                throw new Error(errorMessage);
+            }
+            const result = await response.json();
+            if (result.candidates && result.candidates[0].content.parts[0].text) { return result.candidates[0].content.parts[0].text.trim(); }
+            else { throw new Error("Could not parse AI response."); }
+        }
+
+        async function enhanceAllPrompts() {
+            const theme = imageStyleInput.value.trim();
+            const character = characterDescriptionInput.value.trim();
+            if (!theme && !character) { showModal('Please enter a Theme or Character Description before enhancing all prompts.'); return; }
+            const galleryItems = document.querySelectorAll('.gallery-item');
+            if (galleryItems.length === 0) { showModal('Please generate prompts from a script first.'); return; }
+            enhanceAllBtn.disabled = true;
+            enhanceAllBtn.textContent = 'Enhancing...';
+            galleryItems.forEach(item => { item.querySelector('.enhance-btn').disabled = true; item.querySelector('.enhance-btn').innerHTML = `...`; });
+            const enhancementPromises = Array.from(galleryItems).map(item => {
+                const promptInput = item.querySelector('.prompt-input');
+                return enhancePromptWithAI(promptInput.value, theme, character);
+            });
+            try {
+                const results = await Promise.allSettled(enhancementPromises);
+                results.forEach((result, index) => {
+                    if (result.status === 'fulfilled') {
+                        galleryItems[index].querySelector('.prompt-input').value = result.value;
+                    } else { console.error(`Failed to enhance prompt for index ${index}:`, result.reason); }
+                });
+                showModal('All prompts have been enhanced!');
+            } catch (error) { showModal(`An unexpected error occurred during bulk enhancement: ${error.message}`); }
+            finally {
+                galleryItems.forEach(item => { item.querySelector('.enhance-btn').disabled = false; item.querySelector('.enhance-btn').innerHTML = `✨`; });
+                enhanceAllBtn.disabled = false;
+                enhanceAllBtn.textContent = 'Enhance All';
+            }
+        }
+        
+        async function suggestStylesWithAI() {
+            const script = videoScriptInput.value.trim();
+            if (!script) { showModal('Please paste a script first to suggest styles.'); return; }
+            suggestStyleBtn.disabled = true;
+            suggestStyleBtn.textContent = 'Analyzing...';
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const systemPrompt = `Analyze the following video script and determine its overall mood and style. Based on this, suggest a comma-separated list of keywords for an 'image style' and a comma-separated list of keywords for a 'negative prompt'. The keywords should be suitable for an AI image generator.`;
+            const payload = { "contents": [{ "parts": [{ "text": `${systemPrompt}\n\nScript: "${script}"` }] }], "generationConfig": { "responseMimeType": "application/json", "responseSchema": { "type": "OBJECT", "properties": { "style_keywords": { "type": "STRING" }, "negative_keywords": { "type": "STRING" } }, "required": ["style_keywords", "negative_keywords"] } } };
+            try {
+                const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!response.ok) { throw new Error("AI style analysis failed."); }
+                const result = await response.json();
+                const suggestions = JSON.parse(result.candidates[0].content.parts[0].text);
+                imageStyleInput.value = suggestions.style_keywords || '';
+                negativePromptInput.value = suggestions.negative_keywords || '';
+                showModal('AI has suggested styles for your script!');
+            } catch (error) { showModal(`Failed to suggest styles: ${error.message}`); }
+            finally { suggestStyleBtn.disabled = false; suggestStyleBtn.textContent = 'Suggest Styles'; }
+        }
+
+        async function groupScenesWithAI() {
+            const script = videoScriptInput.value.trim();
+            if (!script) { showModal('Please paste a script first to group into scenes.'); return; }
+            groupScenesBtn.disabled = true;
+            groupScenesBtn.textContent = 'Grouping...';
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const systemPrompt = `You are a video editor AI. Read the following script and group related sentences into logical scenes. For each scene, provide a single, concise summary sentence that captures the main visual idea.`;
+            const payload = { "contents": [{ "parts": [{ "text": `${systemPrompt}\n\nScript: "${script}"` }] }], "generationConfig": { "responseMimeType": "application/json", "responseSchema": { "type": "ARRAY", "items": { "type": "STRING" } } } };
+            try {
+                const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!response.ok) { throw new Error("AI scene grouping failed."); }
+                const result = await response.json();
+                const scenes = JSON.parse(result.candidates[0].content.parts[0].text);
+                updateGallery(scenes);
+                showModal('Script has been grouped into scenes!');
+            } catch (error) { showModal(`Failed to group scenes: ${error.message}`); }
+            finally { groupScenesBtn.disabled = false; groupScenesBtn.textContent = '✨ Group Scenes'; }
+        }
+
+        async function generateThumbnailIdeas() {
+            const script = videoScriptInput.value.trim();
+            if (!script) { showModal('Please paste a script first to generate thumbnail ideas.'); return; }
+            generateThumbnailsBtn.disabled = true;
+            generateThumbnailsBtn.textContent = 'Generating Ideas...';
+            thumbnailIdeasContainer.innerHTML = '';
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const systemPrompt = `You are a YouTube thumbnail expert. Based on the following script, generate 3 distinct, clickable thumbnail concepts. For each concept, provide a short, catchy title and a visual description that can be used as an image generation prompt.`;
+            const payload = { "contents": [{ "parts": [{ "text": `${systemPrompt}\n\nScript: "${script}"` }] }], "generationConfig": { "responseMimeType": "application/json", "responseSchema": { "type": "ARRAY", "items": { "type": "OBJECT", "properties": { "title": { "type": "STRING" }, "visual_prompt": { "type": "STRING" } }, "required": ["title", "visual_prompt"] } } } };
+            try {
+                const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                if (!response.ok) { throw new Error("AI thumbnail idea generation failed."); }
+                const result = await response.json();
+                const ideas = JSON.parse(result.candidates[0].content.parts[0].text);
+                ideas.forEach(idea => {
+                    const ideaCard = document.createElement('div');
+                    ideaCard.className = 'p-3 bg-white border rounded-lg';
+                    ideaCard.innerHTML = `<p class="font-semibold text-sm">Title: <span class="font-normal">${idea.title}</span></p><p class="font-semibold text-sm mt-1">Visual: <span class="font-normal">${idea.visual_prompt}</span></p>`;
+                    const genButton = document.createElement('button');
+                    genButton.textContent = 'Generate This Thumbnail';
+                    genButton.className = 'w-full mt-2 bg-indigo-500 text-white text-xs font-bold py-1 px-2 rounded-md hover:bg-indigo-600';
+                    genButton.onclick = () => {
+                        const newPrompt = `YouTube thumbnail with the text "${idea.title}", showing: ${idea.visual_prompt}`;
+                        const galleryItem = createGalleryItem(newPrompt, galleryContainer.children.length);
+                        galleryContainer.prepend(galleryItem);
+                        galleryItem.querySelector('.generate-single-btn').click();
+                    };
+                    ideaCard.appendChild(genButton);
+                    thumbnailIdeasContainer.appendChild(ideaCard);
+                });
+            } catch (error) { showModal(`Failed to generate thumbnail ideas: ${error.message}`); }
+            finally { generateThumbnailsBtn.disabled = false; generateThumbnailsBtn.textContent = 'Generate Thumbnail Ideas'; }
+        }
+
+        async function suggestBRollWithAI(prompt) {
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const systemPrompt = `You are a helpful video production assistant. For the following scene description, suggest a list of 3-5 specific stock video clips (B-roll) that would visually enhance the scene. Be concise and descriptive.`;
+            const payload = { "contents": [{ "parts": [{ "text": `${systemPrompt}\n\nScene: "${prompt}"` }] }], "generationConfig": { "responseMimeType": "application/json", "responseSchema": { "type": "ARRAY", "items": { "type": "STRING" } } } };
+            const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            if (!response.ok) { throw new Error("AI B-roll suggestion failed."); }
+            const result = await response.json();
+            return JSON.parse(result.candidates[0].content.parts[0].text);
+        }
+
+        async function assembleVideo() {
+            const audioFile = audioVoiceoverInput.files[0];
+            const completedItems = Array.from(document.querySelectorAll('.gallery-item[data-status="completed"]'));
+
+            if (!audioFile) { showModal("Please upload a voiceover audio file."); return; }
+            if (completedItems.length === 0) { showModal("Please generate at least one image first."); return; }
+
+            assembleVideoBtn.disabled = true;
+            assembleVideoBtn.textContent = 'Loading Video Engine...';
+            videoProgress.classList.remove('hidden');
+            videoProgressText.textContent = 'Loading video engine...';
+
+            if (!ffmpeg.isLoaded()) {
+                await ffmpeg.load();
+            }
+            
+            videoProgressText.textContent = 'Preparing files...';
+            ffmpeg.setProgress(({ ratio }) => {
+                videoProgressBar.style.width = `${ratio * 100}%`;
+                videoProgressText.textContent = `Rendering video... ${Math.round(ratio * 100)}%`;
+            });
+
+            // Get audio duration
+            const audioBuffer = await audioFile.arrayBuffer();
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const decodedBuffer = await audioContext.decodeAudioData(audioBuffer.slice(0));
+            const audioDuration = decodedBuffer.duration;
+            const durationPerImage = audioDuration / completedItems.length;
+
+            // Write files to FFmpeg's virtual file system
+            ffmpeg.FS('writeFile', 'audio.mp3', await fetchFile(audioFile));
+            for (let i = 0; i < completedItems.length; i++) {
+                const item = completedItems[i];
+                const imageUrl = item.dataset.imageUrl;
+                ffmpeg.FS('writeFile', `img${i}.png`, await fetchFile(imageUrl));
+            }
+            
+            videoProgressText.textContent = 'Assembling video...';
+            // FFmpeg command - Simplified to use simple cuts for reliability
+            const command = [
+                '-framerate', `1/${durationPerImage}`,
+                '-i', 'img%d.png',
+                '-i', 'audio.mp3',
+                '-c:v', 'libx264',
+                '-r', '30',
+                '-pix_fmt', 'yuv420p',
+                '-c:a', 'aac',
+                '-shortest',
+                'output.mp4'
+            ];
+            
+            await ffmpeg.run(...command);
+
+            const data = ffmpeg.FS('readFile', 'output.mp4');
+            const videoUrl = URL.createObjectURL(new Blob([data.buffer], { type: 'video/mp4' }));
+
+            const link = document.createElement('a');
+            link.href = videoUrl;
+            link.download = 'ai_generated_video.mp4';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            videoProgressText.textContent = 'Video assembly complete!';
+            assembleVideoBtn.disabled = false;
+            assembleVideoBtn.textContent = 'Assemble Video';
+        }
+
+
+        async function generateImage(prompt, negativePrompt, apiKey, model) {
+            switch (model) {
+                case 'gemini': return await generateImageWithImagen(prompt, negativePrompt, "");
+                case 'imagen': return await generateImageWithImagen(prompt, negativePrompt, apiKey);
+                case 'dalle': return await generateImageWithDalle(prompt, negativePrompt, apiKey);
+                case 'stablediffusion': return await generateImageWithStableDiffusion(prompt, negativePrompt, apiKey);
+                default: throw new Error('Invalid model selected.');
+            }
+        }
+
+        async function generateImageWithImagen(prompt, negativePrompt, apiKey) {
+            // NOTE: The "gemini" free tier will call this function with an empty API key.
+            // This needs to be handled by using the correct free-tier model endpoint.
+            const isFreeTier = apiKey === "";
+            const modelName = isFreeTier ? 'gemini-2.0-flash-preview-image-generation' : 'imagen-3.0-generate-002';
+            const endpoint = isFreeTier ? 'generateContent' : 'predict';
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:${endpoint}?key=${apiKey}`;
+
+            let payload;
+            if (isFreeTier) {
+                const fullPrompt = negativePrompt ? `${prompt}, negative prompt: ${negativePrompt}` : prompt;
+                payload = {
+                    contents: [{ parts: [{ text: fullPrompt }] }],
+                    generationConfig: { responseModalities: ['IMAGE'] },
+                };
+            } else {
+                payload = {
+                    instances: [{ prompt: prompt, negative_prompt: negativePrompt }],
+                    parameters: { "sampleCount": 1, "aspectRatio": aspectRatioSelect.value }
+                };
+            }
+            
+            const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                let errorMessage = `API Error`;
+                if (errorText) { try { const errorJson = JSON.parse(errorText); errorMessage = errorJson.error?.message || errorText; } catch(e) { errorMessage = errorText; } }
+                else { errorMessage = `API request failed with status ${response.status}`; }
+                if (errorMessage.toLowerCase().includes('billed user')) throw new Error('This model requires a billed Google AI account.');
+                throw new Error(errorMessage);
+            }
+
+            const result = await response.json();
+
+            if (isFreeTier) {
+                const imagePart = result?.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+                const base64Data = imagePart?.inlineData?.data;
+                if (!base64Data) { throw new Error('Invalid API response from Gemini.'); }
+                return `data:image/png;base64,${base64Data}`;
+            } else {
+                if (result.predictions && result.predictions[0]?.bytesBase64Encoded) { return `data:image/png;base64,${result.predictions[0].bytesBase64Encoded}`; }
+                else { throw new Error('Invalid API response from Imagen.'); }
+            }
+        }
+
+        async function generateImageWithDalle(prompt, negativePrompt, apiKey) {
+            const apiUrl = 'https://api.openai.com/v1/images/generations';
+            const sizeMap = { '1:1': '1024x1024', '16:9': '1792x1024', '9:16': '1024x1792' };
+            const fullPrompt = `${prompt} --- Negative: ${negativePrompt}`;
+            const payload = { model: "dall-e-3", prompt: fullPrompt, n: 1, size: sizeMap[aspectRatioSelect.value], response_format: "b64_json" };
+            const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` }, body: JSON.stringify(payload) });
+            if (!response.ok) {
+                const errorText = await response.text();
+                let errorMessage = 'API Error';
+                 try { const errorJson = JSON.parse(errorText); errorMessage = errorJson.error?.message || errorText; } catch(e) { errorMessage = errorText; }
+                throw new Error(errorMessage);
+            }
+            const result = await response.json();
+            if (result.data && result.data[0]?.b64_json) { return `data:image/png;base64,${result.data[0].b64_json}`; }
+            else { throw new Error('Invalid API response.'); }
+        }
+
+        async function generateImageWithStableDiffusion(prompt, negativePrompt, apiKey) {
+            const apiUrl = 'https://api.stability.ai/v2beta/stable-image/generate/core';
+            const formData = new FormData();
+            formData.append('prompt', prompt);
+            if(negativePrompt) formData.append('negative_prompt', negativePrompt);
+            formData.append('aspect_ratio', aspectRatioSelect.value);
+            formData.append('output_format', 'png');
+            const response = await fetch(apiUrl, { method: 'POST', headers: { 'Authorization': `Bearer ${apiKey}`, 'Accept': 'image/*' }, body: formData });
+            if (!response.ok) {
+                const errorText = await response.text();
+                try { const errorJson = JSON.parse(errorText); throw new Error(errorJson.errors ? errorJson.errors[0] : 'API Error'); }
+                catch (e) { throw new Error(errorText || 'API Error'); }
+            }
+            const imageBlob = await response.blob();
+            return URL.createObjectURL(imageBlob);
+        }
+
+        // --- Utility Functions ---
+        function showModal(message) {
+            modalMessage.textContent = message;
+            modal.classList.remove('hidden');
+        }
+
+        initialize();
+    });
+    </script>
+</body>
+</html>
